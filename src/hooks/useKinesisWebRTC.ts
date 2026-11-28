@@ -147,7 +147,7 @@ export const useKinesisWebRTC = (
       };
       // const localStream = await navigator.mediaDevices.getUserMedia(constraints);
       // 1. Get the MediaStream from your HTTP URL
-      const localStream = await getMediaStreamFromHttp(httpStreamUrl);
+      const localStream = await getMediaStreamFromHttp("");
       localStreamRef.current = localStream;
 
       if (localVideoRef.current) {
