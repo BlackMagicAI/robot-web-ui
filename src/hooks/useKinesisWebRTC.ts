@@ -37,6 +37,33 @@ interface KinesisState {
   signedUrl: string | null;
 }
 
+interface HTMLVideoElementWithCapture extends HTMLVideoElement {
+  captureStream(frameRate?: number): MediaStream;
+  mozCaptureStream?(frameRate?: number): MediaStream;
+}
+
+async function getMediaStreamFromHttp(httpUrl) {
+  const video = document.createElement('video');
+  video.crossOrigin = 'anonymous';
+  video.src = "http://192.168.1.125:81/stream"; //httpUrl;
+  video.muted = true; // Required for autoplay in most browsers
+  video.playsInline = true;
+
+  await video.play();
+
+  // Usage with a React ref
+  const video1 = video as HTMLVideoElementWithCapture | null;
+  if (video1) {
+    const stream = video1.captureStream
+      ? video1.captureStream()
+      : video1.mozCaptureStream?.();
+  }
+
+  // Capture the video playback as a MediaStream (use mozCaptureStream for Firefox)
+  const mediaStream = video1.captureStream ? video1.captureStream() : video1.mozCaptureStream();
+  return mediaStream;
+}
+
 export const useKinesisWebRTC = (
   kvsConfig: KvsConfig,
   onIceServersUpdate?: (iceServers: iceServerType[]) => void,
@@ -118,7 +145,9 @@ export const useKinesisWebRTC = (
           : { width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false,
       };
-      const localStream = await navigator.mediaDevices.getUserMedia(constraints);
+      // const localStream = await navigator.mediaDevices.getUserMedia(constraints);
+      // 1. Get the MediaStream from your HTTP URL
+      const localStream = await getMediaStreamFromHttp(httpStreamUrl);
       localStreamRef.current = localStream;
 
       if (localVideoRef.current) {
