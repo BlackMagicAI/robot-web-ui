@@ -348,8 +348,7 @@ export const CameraViewer = ({ title = "Robot Camera" }: CameraViewerProps) => {
             <img
                id="stream"
                ref={imgRef}
-              //  src="http://10.0.0.182:81/stream"
-               src="http://192.168.1.125:81/stream"
+               src={kvsConfig.mjpegURL || undefined}
                crossOrigin="anonymous"
                alt="MJPEG Source"
                onError={() => setError('Failed to load MJPEG stream. Check CORS or stream URL.')}

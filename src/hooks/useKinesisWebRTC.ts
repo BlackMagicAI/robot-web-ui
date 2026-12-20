@@ -15,6 +15,7 @@ export interface KvsConfig {
   secretAccessKey: string;
   channelName: string;
   channelARN: string;
+  mjpegURL: string;
   iceServers: iceServerType[]
 }
 

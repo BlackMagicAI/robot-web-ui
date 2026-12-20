@@ -15,6 +15,7 @@ const DEFAULT_CONFIG: KvsConfig = {
   secretAccessKey: '',
   channelName: '',
   channelARN: '',
+  mjpegURL: 'http://192.168.1.125:81/stream',
   iceServers: []
 };
 
@@ -29,6 +30,7 @@ function loadConfig(): KvsConfig {
         secretAccessKey: parsed.secretAccessKey || '',
         channelName: parsed.channelName || '',
         channelARN: parsed.channelARN || '',
+        mjpegURL: parsed.mjpegURL ?? DEFAULT_CONFIG.mjpegURL,
         iceServers: parsed.iceServers || [],
       };
     }
@@ -112,6 +114,17 @@ export const KvsConfigForm = ({ config, onChange, signedUrl, onSignedUrlChange, 
               value={draft.channelARN}
               onChange={(e) => setDraft((prev) => ({ ...prev, channelARN: e.target.value }))}
               placeholder="arn:aws:kinesisvideo:..."
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="mjpeg-url" className="text-xs">MJPEG URL</Label>
+            <Input
+              id="mjpeg-url"
+              className="h-7 text-xs"
+              type="url"
+              value={draft.mjpegURL}
+              onChange={(e) => setDraft((prev) => ({ ...prev, mjpegURL: e.target.value }))}
+              placeholder="http://192.168.1.125:81/stream"
             />
           </div>
           <IceServersField
