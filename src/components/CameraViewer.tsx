@@ -1,10 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Video, VideoOff, RotateCw, ZoomIn, ZoomOut, Webcam, Radio, Eye, Monitor, Bot } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useKinesisWebRTC } from '@/hooks/useKinesisWebRTC';
 import { KvsConfigForm, loadConfig } from '@/components/KvsConfigForm';
@@ -46,6 +45,7 @@ export const CameraViewer = ({ title = "Robot Camera" }: CameraViewerProps) => {
     startViewing,
     stopViewing,
     setSignedUrl,
+    startRobotIPCamStreaming,
   } = useKinesisWebRTC(kvsConfig, (iceServers) => {
     setKvsConfig((prev) => {
       const next = { ...prev, iceServers };
@@ -54,6 +54,7 @@ export const CameraViewer = ({ title = "Robot Camera" }: CameraViewerProps) => {
     });
   });
 
+  const divRef = useRef<HTMLDivElement>(null);
   // Robot/master: publish KVS handshake payload (iceServers + signedUrl) so it
   // is sent to any consumer that connects via AddBuddyRequest.
   useEffect(() => {
@@ -87,9 +88,9 @@ export const CameraViewer = ({ title = "Robot Camera" }: CameraViewerProps) => {
   const handleZoomOut = () => setZoom(prev => Math.max(prev - 0.1, 0.5));
   const handleResetView = () => setZoom(1);
 
-  const handleRobotPlay = () => {
+  const handleRobotPlay = async () => {
     setIsRecording(!isRecording);
-    setIsConnected(!isConnected);
+    setIsConnected((isConnected) => !isConnected);
   };
 
   const handleWebcamToggle = async () => {
@@ -125,7 +126,74 @@ export const CameraViewer = ({ title = "Robot Camera" }: CameraViewerProps) => {
     setCameraMode(newRole === 'robot' ? 'robot' : 'viewer');
   };
 
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [isReady, setIsReady] = useState(false);
+
+  // 1. Hold the created MediaStream in state so changes pass down to hooks
+  const [stream, setStream] = useState<MediaStream | null>(null);
+
+  useEffect(() => {
+
+     // Only run logic when the conditional div is actually rendered
+     if (isConnected && divRef.current) {
+      console.log('The div is now mounted in the DOM:', divRef.current);
+      // You can safely access divRef.current or child elements here
+    }
+
+    const img = imgRef.current;
+    const canvas = canvasRef.current;
+    if (!img || !canvas) return;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let animationFrameId: number;
+    let capturedStream: MediaStream | null = null;
+
+    const drawFrame = () => {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        if (canvas.width !== img.naturalWidth || canvas.height !== img.naturalHeight) {
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+        }
+
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+        // Create the stream once, then update state to pass it into useWebRtcPublisher
+        if (!capturedStream) {
+          capturedStream = canvas.captureStream(24);
+          setStream(capturedStream);
+        }
+      }
+      animationFrameId = requestAnimationFrame(drawFrame);
+    };
+
+    const handleLoad = () => {
+      animationFrameId = requestAnimationFrame(drawFrame);
+    };
+
+    img.addEventListener('load', handleLoad);
+    if (img.complete && img.naturalWidth > 0) handleLoad();
+
+    setIsReady(true);
+    return () => {
+      img.removeEventListener('load', handleLoad);
+      cancelAnimationFrame(animationFrameId);
+      capturedStream?.getTracks().forEach((track) => track.stop());
+      setStream(null);
+    };
+  }, [isConnected]);
+
+  useEffect(() => {
+    if (stream) {
+      startRobotIPCamStreaming(stream);
+    }
+  }, [stream]);
+
   const isActive = cameraMode === 'robot' ? isConnected : cameraMode === 'webcam' ? isStreaming : isViewing;
+
+  const [error, setError] = useState<string | null>(null);
 
   return (
     <Card className="h-fit w-full max-w-full overflow-hidden p-3 sm:p-4">
@@ -273,22 +341,37 @@ export const CameraViewer = ({ title = "Robot Camera" }: CameraViewerProps) => {
         ) : (
           /* ─── Robot camera mode ─── */
           isConnected ? (
-            <div className="w-full h-full bg-gradient-to-br from-background to-muted flex items-center justify-center relative" style={{ transform: `scale(${zoom})` }}>
-              <div className="absolute inset-0 bg-gradient-to-br from-slate-800 to-slate-900">
-                <img id="stream" src="http://192.168.1.226:81/stream" className="w-full h-full object-cover" />
-                <div className="absolute top-2 left-2 text-xs text-primary font-mono">
-                  {isRecording && (
-                    <div className="flex items-center gap-1">
-                      <div className="w-2 h-2 bg-destructive rounded-full animate-pulse" />
-                      Streaming
-                    </div>
-                  )}
+          
+          <div ref={divRef} className="w-full h-full bg-gradient-to-br from-background to-muted flex items-center justify-center relative" style={{ transform: `scale(${zoom})` }}>
+          <div className="absolute inset-0 bg-gradient-to-br from-slate-800 to-slate-900">
+            {/* <img id="stream" src="http://10.0.0.182:81/stream" className="w-full h-full object-cover" /> */}
+            <img
+               id="stream"
+               ref={imgRef}
+              //  src="http://10.0.0.182:81/stream"
+               src="http://192.168.1.125:81/stream"
+               crossOrigin="anonymous"
+               alt="MJPEG Source"
+               onError={() => setError('Failed to load MJPEG stream. Check CORS or stream URL.')}
+              // style={{ display: 'none' }}
+              className="w-full h-full object-cover"
+           /> 
+              {/* Hidden canvas used to generate the MediaStream */}
+              <canvas ref={canvasRef} style={{ display: 'none' }} />
+
+            <div className="absolute top-2 left-2 text-xs text-primary font-mono">
+              {isRecording && (
+                <div className="flex items-center gap-1">
+                  <div className="w-2 h-2 bg-destructive rounded-full animate-pulse" />
+                  Streaming
                 </div>
-                <div className="absolute bottom-2 right-2 text-xs text-muted-foreground font-mono">
-                  ZOOM: {zoom.toFixed(1)}x
-                </div>
-              </div>
+              )}
             </div>
+            <div className="absolute bottom-2 right-2 text-xs text-muted-foreground font-mono">
+              ZOOM: {zoom.toFixed(1)}x
+            </div>
+          </div>
+        </div>
           ) : (
             <div className="w-full h-full flex items-center justify-center text-muted-foreground">
               <div className="text-center">

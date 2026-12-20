@@ -42,28 +42,6 @@ interface HTMLVideoElementWithCapture extends HTMLVideoElement {
   mozCaptureStream?(frameRate?: number): MediaStream;
 }
 
-async function getMediaStreamFromHttp(httpUrl) {
-  const video = document.createElement('video');
-  video.crossOrigin = 'anonymous';
-  video.src = "http://192.168.1.125:81/stream"; //httpUrl;
-  video.muted = true; // Required for autoplay in most browsers
-  video.playsInline = true;
-
-  await video.play();
-
-  // Usage with a React ref
-  const video1 = video as HTMLVideoElementWithCapture | null;
-  if (video1) {
-    const stream = video1.captureStream
-      ? video1.captureStream()
-      : video1.mozCaptureStream?.();
-  }
-
-  // Capture the video playback as a MediaStream (use mozCaptureStream for Firefox)
-  const mediaStream = video1.captureStream ? video1.captureStream() : video1.mozCaptureStream();
-  return mediaStream;
-}
-
 export const useKinesisWebRTC = (
   kvsConfig: KvsConfig,
   onIceServersUpdate?: (iceServers: iceServerType[]) => void,
@@ -85,11 +63,17 @@ export const useKinesisWebRTC = (
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const localImgRef = useRef<HTMLImageElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);// silent- no rerender
 
   useEffect(() => {
     if (localVideoRef.current && localStreamRef.current) {
       localVideoRef.current.srcObject = localStreamRef.current;
     }
+  });
+
+  useEffect(() => {
+    console.debug("--22---:" + canvasRef.current);
   });
 
   useEffect(() => {
@@ -131,10 +115,127 @@ export const useKinesisWebRTC = (
       iceServers: kvsConfig.iceServers
     };
   }, [kvsConfig]);
+  
+    // Manual trigger (e.g., button click) that safely reads the live stream
+    const startRobotIPCamStreaming = useCallback(async (stream: MediaStream | null) => {
+      const currentStream = stream; //streamRef.current;
+      if (!currentStream) {
+        console.warn('Stream is not ready yet');
+        return;
+      }
+  
+      console.debug("---startRobotIPCamStreaming---");
+      console.debug(currentStream);
+      try {
+        setState((prev) => ({ ...prev, error: null }));
+      console.debug("!!!!-0:");
+      // Waits seamlessly if the image is still loading, or resolves immediately if ready
+      // console.debug("@@@@@@:" + ipCamMediaStream.current);
+    
+      const localStream = currentStream; //canvasR?.captureStream(24);
+  
+      console.debug("@@@@@@:" + localStream);
+        // 1. Get the MediaStream from your HTTP URL
+        // Inside your startKinesisMaster function:
+        //const localStream = await getMediaStreamFromMjpeg("http://10.0.0.182:81/stream", 30);
+  
+        localStreamRef.current = localStream;
+  
+        if (localVideoRef.current) {
+          localVideoRef.current.srcObject = localStream;
+        }
+  
+          const infra = getKvsInfrastructure();
+  
+        const signalingChannelEndpoints = await getEndpoints(infra, Role.MASTER);
+        const signalingChannelEndpointsViewer = await getEndpoints(infra, Role.VIEWER);
+  
+        // Generate signed URL using SigV4RequestSigner
+        const signer = new SigV4RequestSigner(infra.region, infra.credentials);
+        const queryParams: Record<string, string> = {
+          'X-Amz-ChannelARN': infra.channelARN,
+          'X-Amz-ClientId': `master-${Date.now()}`,
+          'X-Amz-Role': Role.VIEWER,
+          "X-Amz-Expires": '40000',
+        };
+  
+        const signedUrl = await signer.getSignedURL(signalingChannelEndpointsViewer["WSS"], queryParams);
+        setState((prev) => ({ ...prev, signedUrl }));
+  
+        const signalingClient = new SignalingClient({
+          channelARN: infra.channelARN,
+          channelEndpoint: signalingChannelEndpoints["WSS"],
+          role: Role.MASTER,
+          region: infra.region,
+          credentials: {
+            accessKeyId: infra.credentials.accessKeyId,
+            secretAccessKey: infra.credentials.secretAccessKey,
+          },
+        });
+        
+        signalingClientRef.current = signalingClient;
+  
+        const client = signalingClient as any;
+    
+        client.on('open', () => {
+          console.log('[KVS Master] Signaling client connected');
+        });
+        
+        const ice = await getIceServers(infra, signalingChannelEndpoints);
+        onIceServersUpdate?.(ice);
+  
+        client.on('sdpOffer', async (offer: RTCSessionDescriptionInit, remoteClientId: string) => {
+  
+          const rTCIceServers: RTCIceServer[] = await getIceServers(infra, signalingChannelEndpoints);
+  
+          const peerConnection = new RTCPeerConnection({ iceServers:  rTCIceServers });
+          peerConnectionRef.current = peerConnection;
+        
+          // Then attach localStream tracks to your RTCPeerConnection as before:
+          localStream.getTracks().forEach((track) => {
+            peerConnection.addTrack(track, localStream);
+          });
+  
+          peerConnection.addEventListener('icecandidate', ({ candidate }) => {
+            if (candidate) {
+              signalingClient.sendIceCandidate(candidate, remoteClientId);
+            }
+          });
+  
+          await peerConnection.setRemoteDescription(offer);
+          const answer = await peerConnection.createAnswer();
+          await peerConnection.setLocalDescription(answer);
+          signalingClient.sendSdpAnswer(peerConnection.localDescription!, remoteClientId);
+        });
+  
+        client.on('iceCandidate', async (candidate: RTCIceCandidate, remoteClientId: string) => {
+          if (peerConnectionRef.current) {
+            await peerConnectionRef.current.addIceCandidate(candidate);
+          }
+        });
+  
+        client.on('close', () => console.log('[KVS Master] Signaling disconnected'));
+        client.on('error', (error: Error) => {
+          console.error('[KVS Master] Error:', error);
+          setState((prev) => ({ ...prev, error: error.message }));
+        });
+  
+        signalingClient.open();
+        setState((prev) => ({ ...prev, isStreaming: true }));
+        
+      } catch (err: any) {
+        console.error('[KVS Master] Failed to start streaming:', err);
+        setState((prev) => ({ ...prev, error: err.message || 'Failed to start streaming' }));
+      }
+    }, [state.selectedDeviceId, getKvsInfrastructure]);
+  
 
   // ─── MASTER: stream local webcam ───────────────────────────────────
   
   const startStreaming = useCallback(async (deviceId?: string) => {
+    console.debug("stream*******-00");
+    console.debug(canvasRef.current);
+    
     try {
       setState((prev) => ({ ...prev, error: null }));
       const cameraId = deviceId || state.selectedDeviceId;
@@ -145,9 +246,9 @@ export const useKinesisWebRTC = (
           : { width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false,
       };
-      // const localStream = await navigator.mediaDevices.getUserMedia(constraints);
+      const localStream = await navigator.mediaDevices.getUserMedia(constraints);
       // 1. Get the MediaStream from your HTTP URL
-      const localStream = await getMediaStreamFromHttp("");
+      // const localStream = await getMediaStreamFromHttp("");
       localStreamRef.current = localStream;
 
       if (localVideoRef.current) {
@@ -200,6 +301,7 @@ export const useKinesisWebRTC = (
         const peerConnection = new RTCPeerConnection({ iceServers:  rTCIceServers });
         peerConnectionRef.current = peerConnection;
       
+        // Then attach localStream tracks to your RTCPeerConnection as before:
         localStream.getTracks().forEach((track) => {
           peerConnection.addTrack(track, localStream);
         });
@@ -445,5 +547,6 @@ class CustomSigner {
     startViewing,
     stopViewing,
     setSignedUrl,
+    startRobotIPCamStreaming,
   };
 };
