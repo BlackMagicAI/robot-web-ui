@@ -344,7 +344,6 @@ export const CameraViewer = ({ title = "Robot Camera" }: CameraViewerProps) => {
           
           <div ref={divRef} className="w-full h-full bg-gradient-to-br from-background to-muted flex items-center justify-center relative" style={{ transform: `scale(${zoom})` }}>
           <div className="absolute inset-0 bg-gradient-to-br from-slate-800 to-slate-900">
-            {/* <img id="stream" src="http://10.0.0.182:81/stream" className="w-full h-full object-cover" /> */}
             <img
                id="stream"
                ref={imgRef}
